@@ -62,8 +62,8 @@ flowchart LR
 | `include/heading_control.h`, `src/heading_control.cpp` | Computes shortest-path yaw error in degrees and runs Heading PID (wrapped derivative without target-step or $\pm 180^\circ$ spikes) with `YAW_TOLERANCE_DEG` deadband |
 | `include/joy_drive.h`, `src/joy_drive.cpp` | Maps joystick axes `_Lx`, `_Ly` to `(vx, vy)` (`20%` base, boosting proportionally with `L2`) and `_Ry` (`20%` base, boosting with `R2`, auto-locking `HeadingController` once MotorCAN settles after stop), with `L1`/`R1` `±90°` step turns and open-loop fallback |
 | `include/p2p_sequence.h`, `src/p2p_sequence.cpp` | Provides shared `runP2PStep` and unlimited non-blocking `P2PMission` (`moveP2P`, `rotateTo`, `waitSec`, `holdLast`) for chaining multi-step P2P motions cleanly |
-| `include/robot_runtime.h`, `src/robot_runtime.cpp` | Defines `RobotRuntime(P2PMission& rt, LedBank* leds)` executed while holding `square` in `JOY` mode |
-| `lib/LedController/` | Ported from `testButton-LED-Auto` (`LedOutput`, `LedBank`) driving pins `37, 36, 33` (`LED_PINS`) via Serial `led` commands or runtime code |
+| `include/robot_runtime.h`, `src/robot_runtime.cpp` | Defines `RobotRuntime(P2PMission& rt)` executed while holding `square` in `JOY` mode |
+| `include/led_control.h`, `src/led_control.cpp` | Direct single-`digitalWrite` LED wrappers (`led1On/Off`, `led2On/Off`, `led3On/Off`, `ledAllOff/On`) for pins `37, 36, 33`, plus one-shot `rt.led*()` steps inside `RobotRuntime` |
 | `lib/JoyDriver/` | Parses 12-byte `#s` PS4 Zigbee packets on `Serial7` (`115200` baud) and provides link liveness watchdog (`JOY_TIMEOUT_MS`) |
 | `lib/MotorCanDriver/` | Wraps `FlexCAN_T4` (`CAN1`) for MTDriver boards `0x65` and `0x66` — applies the sole exponential velocity ramp (`math_utils::computeExpTau` / `expRampStep` at `MOTOR_CAN_ACCEL_MPS2`), `GEAR_RATIO` (`19.2f`), and left-wheel inversion (`FL, RL * -1`) before sending `0x02` speed frames (instant `0 RPM` on `stopAll()`) |
 | `lib/Ros1Serial/` | Sliding-window binary parser (`H2LParser` / `Ros1SerialRx`) on `Serial1` (`1,000,000` baud, 512-byte expanded RX buffer) for 71-byte `FRAME_HIGH_2_LOW` (`#f ... \r\n`) and 33-byte `FRAME_LOW_2_HIGH` structs |
@@ -82,7 +82,6 @@ flowchart LR
   - `hpid [kp ki kd]` — Display or update `HeadingController` PID gains live (used by both `JOY` heading hold and `DISTANCE`)
   - `dbg <0|1>` — Toggle periodic `500 ms` serial status printing
   - `joy` / `ros` — Print detailed joystick state or latest ROS1 `FRAME_HIGH_2_LOW` summary
-  - `led` / `led <pin|all> <on|off|toggle>` — Show status or control LED outputs (`37, 36, 33`)
   - `0` or `stop` — Stop all motors immediately (`0 RPM`)
   - `h` — Show command help menu
 

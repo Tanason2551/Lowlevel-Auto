@@ -3,7 +3,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <LedBank.h>
 #include <joy.h>
 #include <motor_can_driver.h>
 #include <ros1_serial_rx.h>
@@ -59,72 +58,6 @@ void printP2PTargets(Print& out, const TelemetrySnapshot& snap,
   }
 }
 
-enum class LedAction { kInvalid, kOn, kOff, kToggle };
-
-LedAction parseLedAction(const char* token) {
-  if (strcasecmp(token, "on") == 0 || strcmp(token, "1") == 0 ||
-      strcasecmp(token, "high") == 0) {
-    return LedAction::kOn;
-  }
-  if (strcasecmp(token, "off") == 0 || strcmp(token, "0") == 0 ||
-      strcasecmp(token, "low") == 0) {
-    return LedAction::kOff;
-  }
-  if (strcasecmp(token, "toggle") == 0 || strcasecmp(token, "t") == 0) {
-    return LedAction::kToggle;
-  }
-  return LedAction::kInvalid;
-}
-
-void handleLedCommand(char* args, Print& out, LedBank& leds) {
-  char* tokTarget = strtok(args, " \t");
-  char* tokAction = strtok(nullptr, " \t");
-  char* tokExtra = strtok(nullptr, " \t");
-  if (tokTarget == nullptr || tokAction == nullptr || tokExtra != nullptr) {
-    out.println(F("[ERR] Usage: led [<pin|all> <on|off|toggle>]"));
-    return;
-  }
-
-  const LedAction action = parseLedAction(tokAction);
-  if (action == LedAction::kInvalid) {
-    out.println(F("[ERR] Invalid LED action. Use on, off, 1, 0, or toggle"));
-    return;
-  }
-
-  if (strcasecmp(tokTarget, "all") == 0) {
-    if (action == LedAction::kToggle) {
-      leds.toggleAll();
-    } else {
-      leds.setAll(action == LedAction::kOn);
-    }
-    leds.printStatus(out);
-    return;
-  }
-
-  char* endPtr = nullptr;
-  const long pin = strtol(tokTarget, &endPtr, 10);
-  if (*tokTarget == '\0' || *endPtr != '\0' || pin < 0 || pin > 255) {
-    out.println(F("[ERR] Usage: led <pin|all> <on|off|toggle>"));
-    return;
-  }
-
-  const uint8_t pinU8 = static_cast<uint8_t>(pin);
-  const bool ok = (action == LedAction::kToggle)
-                      ? leds.toggleByPin(pinU8)
-                      : leds.setByPin(pinU8, action == LedAction::kOn);
-  if (!ok) {
-    out.print(F("[ERR] Unknown LED pin. "));
-    leds.printStatus(out);
-    return;
-  }
-
-  const LedOutput* led = leds.findByPin(pinU8);
-  out.print(F("[LED] Pin "));
-  out.print(pinU8);
-  out.print(F(" -> "));
-  out.println((led != nullptr && led->isOn()) ? F("ON") : F("OFF"));
-}
-
 void handleCommandLine(char* line, Print& out, SerialContext& ctx) {
   while (*line == ' ' || *line == '\t') {
     line++;
@@ -159,14 +92,6 @@ void handleCommandLine(char* line, Print& out, SerialContext& ctx) {
   } else if (strcasecmp(line, "ros") == 0) {
     if (ctx.rosRx != nullptr) {
       printRosSummary(out, *ctx.rosRx);
-    }
-  } else if (strcasecmp(line, "led") == 0) {
-    if (ctx.leds != nullptr) {
-      ctx.leds->printStatus(out);
-    }
-  } else if (strncasecmp(line, "led ", 4) == 0) {
-    if (ctx.leds != nullptr) {
-      handleLedCommand(line + 4, out, *ctx.leds);
     }
   } else if (strcasecmp(line, "hpid") == 0) {
     if (ctx.headingCtrl != nullptr) {
@@ -266,7 +191,6 @@ void printHelp(Print& out) {
   out.println(F("  dbg <0|1>              : Toggle 500ms periodic serial output"));
   out.println(F("  joy                    : Print current joystick axes/buttons"));
   out.println(F("  ros                    : Print latest ROS1 frame summary"));
-  out.println(F("  led [pin|all on|off|t] : Show or control LED outputs (37, 36, 33)"));
   out.println(F("  0 / stop               : Stop all motors immediately"));
   out.println(F("  h                      : Show this help"));
 }

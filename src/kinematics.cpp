@@ -29,7 +29,6 @@ WheelRPM MecanumKinematics::inverseKinematics(const RobotVelocity& vel) const {
     return WheelRPM{};
   }
 
-  // 1. Pre-rotate translation by rotational phase lead when moving + spinning.
   float vxLead = vel.vx;
   float vyLead = vel.vy;
   if (comp_.rotLeadSec != 0.0f && vel.omega != 0.0f) {
@@ -40,7 +39,6 @@ WheelRPM MecanumKinematics::inverseKinematics(const RobotVelocity& vel) const {
     vyLead = -vel.vx * s + vel.vy * c;
   }
 
-  // 2. Apply per-axis slip/scrub scale compensation.
   const float vx = vxLead * comp_.scaleVx;
   const float vy = vyLead * comp_.scaleVy;
   const float omega = vel.omega * comp_.scaleOmega;

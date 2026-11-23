@@ -1,6 +1,5 @@
 #include <Arduino.h>
 
-#include <LedBank.h>
 #include <joy.h>
 #include <motor_can_driver.h>
 #include <ros1_serial_rx.h>
@@ -11,6 +10,7 @@
 #include "heading_control.h"
 #include "joy_drive.h"
 #include "kinematics.h"
+#include "led_control.h"
 #include "math_utils.h"
 #include "p2p_sequence.h"
 #include "robot_runtime.h"
@@ -39,12 +39,6 @@ static MecanumKinematics kinematics(cfg::WHEEL_RADIUS, cfg::HALF_LENGTH_X,
 
 static MotorCanDriver canMotor;
 static Ros1SerialRx rosRx;
-static LedOutput ledOutputs[] = {
-    LedOutput(cfg::LED_PINS[0], cfg::LED_ACTIVE_HIGH),
-    LedOutput(cfg::LED_PINS[1], cfg::LED_ACTIVE_HIGH),
-    LedOutput(cfg::LED_PINS[2], cfg::LED_ACTIVE_HIGH),
-};
-static LedBank ledBank(ledOutputs, sizeof(ledOutputs) / sizeof(ledOutputs[0]));
 
 static DriveMode driveMode = DriveMode::JOY;
 static P2PInputState inputState;
@@ -185,7 +179,7 @@ void setup() {
   canCfg.rxTimeoutMs = cfg::CAN_RX_TIMEOUT_MS;
   canCfg.debugPrintMs = cfg::DEBUG_PRINT_MS;
   canMotor.begin(canCfg);
-  ledBank.begin();
+  ledInit();
 
   initPoseAndGoalSource();
 
@@ -194,7 +188,6 @@ void setup() {
   serialCtx.joy = &joy;
   serialCtx.rosRx = &rosRx;
   serialCtx.headingCtrl = &headingCtrl;
-  serialCtx.leds = &ledBank;
   serialCtx.setDriveMode = setDriveMode;
   serialCtx.stopAll = stopAllMotion;
   serialCtx.resetP2P = resetP2PControllers;
@@ -239,7 +232,7 @@ void loop() {
         if (readHighLevelPose(nowMs, inputState.pose)) {
           squareMission.beginTick(inputState.pose, distanceCtrl, headingCtrl,
                                   kinematics, dt);
-          RobotRuntime(squareMission, &ledBank);
+          RobotRuntime(squareMission);
           squareMission.endTick();
           const P2PStepOutput& p2pOut = squareMission.output();
           lastVel = p2pOut.vel;
@@ -253,7 +246,8 @@ void loop() {
           lastRpm = WheelRPM{};
           resetP2PControllers();
         }
-      } else {
+      } 
+      else {
         if (wasSquareP2P) {
           squareMission.reset();
           resetP2PControllers();
@@ -270,7 +264,9 @@ void loop() {
         lastRpm = kinematics.inverseKinematics(lastVel);
       }
       wasSquareP2P = squareP2PActive;
-    } else {
+    } 
+    
+    else {
       wasSquareP2P = false;
       Pose2D pose;
       Goal2D goal;

@@ -95,9 +95,9 @@ RobotVelocity JoyDriveController::compute(const JoyAxesInput& input,
   const float effMaxAngVel = computeMaxAngularVel(input.r2);
   float targetOmega = 0.0f;
   if (input.l1 && !input.r1) {
-    targetOmega = btnAngularVel_;   // L1: rotate left (+CCW)
+    targetOmega = btnAngularVel_;
   } else if (input.r1 && !input.l1) {
-    targetOmega = -btnAngularVel_;  // R1: rotate right (-CW)
+    targetOmega = -btnAngularVel_; 
   } else if (!input.l1 && !input.r1) {
     targetOmega = normalizeAxis(input.ry) * static_cast<float>(signOmega_) *
                   effMaxAngVel;
@@ -122,7 +122,7 @@ JoyDriveOutput JoyDriveController::computeWithHeading(
   const float effMaxAngVel = computeMaxAngularVel(input.r2);
 
   if (!hlAlive) {
-    // Open-loop _Ry fallback; lock L1/R1 ±90 deg turns while yaw is offline.
+
     if (headingInitialized_) {
       headingCtrl.reset();
       headingInitialized_ = false;
@@ -155,7 +155,7 @@ JoyDriveOutput JoyDriveController::computeWithHeading(
   const float stickRateRad =
       normalizeAxis(input.ry) * static_cast<float>(signOmega_) * effMaxAngVel;
 
-  // Active _Ry stick overrides heading hold and rotates directly (open-loop).
+
   if (fabsf(stickRateRad) > 0.0f) {
     manualSpin_ = true;
     stopSettleTimer_ = 0.0f;
@@ -167,7 +167,7 @@ JoyDriveOutput JoyDriveController::computeWithHeading(
     return out;
   }
 
-  // Wait for MotorCAN ramp + physical settle after releasing _Ry before lock.
+
   if (manualSpin_) {
     if (!l1Edge && !r1Edge) {
       lastVel_.omega = 0.0f;
@@ -192,7 +192,7 @@ JoyDriveOutput JoyDriveController::computeWithHeading(
     headingCtrl.reset();
   }
 
-  // Rising-edge L1 (+90 deg) / R1 (-90 deg) step turns.
+
   if (l1Edge) {
     targetYawRad_ =
         math_utils::wrapAngle(targetYawRad_ + math_utils::degToRad(90.0f));

@@ -31,6 +31,13 @@ class DistanceController {
   void setGains(float kp, float ki, float kd);
   DistanceControlOutput compute(const Pose2D& pose, const Goal2D& goal,
                                 float dt);
+  /// Evaluate P2P distance control with a custom position tolerance (m; < 0 uses default).
+  DistanceControlOutput computeWithTolerance(const Pose2D& pose,
+                                             const Goal2D& goal, float dt,
+                                             float posToleranceM);
+  /// Non-decelerating cruise toward goal at configured maxLinearVel_ until <= posToleranceM.
+  DistanceControlOutput computeCruise(const Pose2D& pose, const Goal2D& goal,
+                                      float posToleranceM = -1.0f);
 
  private:
   PIDController pid_;

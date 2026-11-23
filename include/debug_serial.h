@@ -9,7 +9,6 @@
 #include "joy_drive.h"
 #include "kinematics.h"
 
-class LedBank;
 class MotorCanDriver;
 class Ros1SerialRx;
 struct JOY;
@@ -45,7 +44,6 @@ struct SerialContext {
   const JOY* joy = nullptr;
   const Ros1SerialRx* rosRx = nullptr;
   HeadingController* headingCtrl = nullptr;
-  LedBank* leds = nullptr;
   void (*setDriveMode)(DriveMode nextMode) = nullptr;
   void (*stopAll)() = nullptr;
   void (*resetP2P)() = nullptr;

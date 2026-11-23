@@ -29,15 +29,23 @@ void HeadingController::setGains(float kp, float ki, float kd) {
 
 HeadingControlOutput HeadingController::compute(float currentYawRad,
                                                 float targetYawRad, float dt) {
+  return computeWithTolerance(currentYawRad, targetYawRad, dt,
+                              yawToleranceDeg_);
+}
+
+HeadingControlOutput HeadingController::computeWithTolerance(
+    float currentYawRad, float targetYawRad, float dt, float yawToleranceDeg) {
   HeadingControlOutput out;
   if (dt <= 0.0f || !isfinite(currentYawRad) || !isfinite(targetYawRad)) {
     return out;
   }
 
+  const float tol =
+      (yawToleranceDeg >= 0.0f) ? yawToleranceDeg : yawToleranceDeg_;
   const float errorRad = math_utils::wrapAngle(targetYawRad - currentYawRad);
   out.yawErrorDeg = math_utils::radToDeg(errorRad);
 
-  if (fabsf(out.yawErrorDeg) <= yawToleranceDeg_) {
+  if (fabsf(out.yawErrorDeg) <= tol) {
     out.atGoal = true;
     out.omegaDeg = 0.0f;
     out.omegaRad = 0.0f;

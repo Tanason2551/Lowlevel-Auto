@@ -20,6 +20,10 @@ class HeadingController {
   float kd() const { return kd_; }
   HeadingControlOutput compute(float currentYawRad, float targetYawRad,
                                float dt);
+  /// Evaluate heading control with a custom yaw tolerance (deg; < 0 uses default).
+  HeadingControlOutput computeWithTolerance(float currentYawRad,
+                                            float targetYawRad, float dt,
+                                            float yawToleranceDeg);
 
  private:
   float kp_;
