@@ -6,16 +6,13 @@
 
 DistanceController::DistanceController(float kp, float ki, float kd,
                                        float integralLimit, float maxLinearVel,
-                                       float maxLinearAccel,
                                        float posToleranceM)
     : pid_(kp, ki, kd, 0.0f, fabsf(maxLinearVel), integralLimit),
       maxLinearVel_(fabsf(maxLinearVel)),
-      maxLinearAccel_(fabsf(maxLinearAccel)),
       posToleranceM_(fabsf(posToleranceM)) {}
 
 void DistanceController::reset() {
   pid_.reset();
-  lastVr_ = 0.0f;
 }
 
 void DistanceController::setGains(float kp, float ki, float kd) {
@@ -37,14 +34,11 @@ DistanceControlOutput DistanceController::compute(const Pose2D& pose,
     out.atGoal = true;
     out.vr = 0.0f;
     pid_.reset();
-    lastVr_ = 0.0f;
     return out;
   }
 
   out.atGoal = false;
-  const float rawVr = math_utils::clamp(pid_.compute(out.distanceError, dt),
-                                        0.0f, maxLinearVel_);
-  lastVr_ = math_utils::slewRateLimit(lastVr_, rawVr, maxLinearAccel_, dt);
-  out.vr = lastVr_;
+  out.vr = math_utils::clamp(pid_.compute(out.distanceError, dt), 0.0f,
+                             maxLinearVel_);
   return out;
 }

@@ -25,8 +25,7 @@ struct DistanceControlOutput {
 class DistanceController {
  public:
   DistanceController(float kp, float ki, float kd, float integralLimit,
-                     float maxLinearVel, float maxLinearAccel,
-                     float posToleranceM);
+                     float maxLinearVel, float posToleranceM);
 
   void reset();
   void setGains(float kp, float ki, float kd);
@@ -36,7 +35,5 @@ class DistanceController {
  private:
   PIDController pid_;
   float maxLinearVel_;
-  float maxLinearAccel_;
   float posToleranceM_;
-  float lastVr_ = 0.0f;
 };

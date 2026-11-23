@@ -56,24 +56,25 @@ flowchart LR
 
 | Folder / File | Responsibility |
 | :--- | :--- |
-| [include/config.h](include/config.h) | Central configuration: loop timing, robot geometry, `GEAR_RATIO`, `WHEEL_SIGN`, Distance & Heading PID gains (degrees), CAN IDs, High-level `Serial1` settings, and joystick parameters |
-| `include/kinematics.h`, `src/kinematics.cpp` | Converts $(V_r, \varphi, \omega) \to (V_x, V_y, \omega)$ and computes 4-wheel Mecanum X-config Inverse Kinematics with proportional saturation (preserves heading/direction when exceeding `MAX_WHEEL_RPM`) |
-| `include/distance_control.h`, `src/distance_control.cpp` | Computes remaining distance $S$, world angle $\alpha$, robot-frame direction $\varphi = \text{wrap}(\alpha - \psi)$, and Distance PID output $V_r$ with slew-rate limiting |
-| `include/heading_control.h`, `src/heading_control.cpp` | Computes shortest-path yaw error in degrees, runs Heading PID (wrapped derivative without target-step or $\pm 180^\circ$ spikes) with `YAW_TOLERANCE_DEG` deadband and slew-rate limiting |
-| `include/joy_drive.h`, `src/joy_drive.cpp` | Maps joystick axes `_Lx`, `_Ly` to `(vx, vy)` (`20%` base speed = `1600` motor RPM, boosting proportionally with `L2` up to `8000` motor RPM) and handles yaw: `_Ry` rotates open-loop (`20%` base, boosting with `R2` up to `8000` motor RPM) and auto-locks `HeadingController` once stopped, while rising-edge `L1`/`R1` step `±90°` relative; falls back to open-loop `_Ry` rotation with `L1`/`R1` locked if `Serial1` times out |
+| [include/config.h](include/config.h) | Organized 6-section configuration: timing, robot geometry & `MAX_WHEEL_RPM`, CAN bus & `MOTOR_CAN_ACCEL_MPS2`, PS4 joystick (`20%` base + `L2`/`R2` boost), ROS1 `Serial1`, and P2P PID gains |
+| `include/kinematics.h`, `src/kinematics.cpp` | Converts $(V_r, \varphi, \omega) \to (V_x, V_y, \omega)$ and computes 4-wheel Mecanum X-config Inverse Kinematics with `KinematicCompensation` (`rotLeadSec`, axis scales, `CoR` offset, `wheelScale[4]`) and proportional saturation |
+| `include/distance_control.h`, `src/distance_control.cpp` | Computes remaining distance $S$, world angle $\alpha$, robot-frame direction $\varphi = \text{wrap}(\alpha - \psi)$, and direct Distance PID output $V_r$ |
+| `include/heading_control.h`, `src/heading_control.cpp` | Computes shortest-path yaw error in degrees and runs Heading PID (wrapped derivative without target-step or $\pm 180^\circ$ spikes) with `YAW_TOLERANCE_DEG` deadband |
+| `include/joy_drive.h`, `src/joy_drive.cpp` | Maps joystick axes `_Lx`, `_Ly` to `(vx, vy)` (`20%` base, boosting proportionally with `L2`) and `_Ry` (`20%` base, boosting with `R2`, auto-locking `HeadingController` once MotorCAN settles after stop), with `L1`/`R1` `±90°` step turns and open-loop fallback |
 | `include/p2p_sequence.h`, `src/p2p_sequence.cpp` | Provides shared `runP2PStep` and unlimited non-blocking `P2PMission` (`moveP2P`, `rotateTo`, `waitSec`, `holdLast`) for chaining multi-step P2P motions cleanly |
-| `include/robot_runtime.h`, `src/robot_runtime.cpp` | Defines `RobotRuntime(P2PMission& rt)` executed while holding `square` in `JOY` mode |
+| `include/robot_runtime.h`, `src/robot_runtime.cpp` | Defines `RobotRuntime(P2PMission& rt, LedBank* leds)` executed while holding `square` in `JOY` mode |
+| `lib/LedController/` | Ported from `testButton-LED-Auto` (`LedOutput`, `LedBank`) driving pins `37, 36, 33` (`LED_PINS`) via Serial `led` commands or runtime code |
 | `lib/JoyDriver/` | Parses 12-byte `#s` PS4 Zigbee packets on `Serial7` (`115200` baud) and provides link liveness watchdog (`JOY_TIMEOUT_MS`) |
-| `lib/MotorCanDriver/` | Wraps `FlexCAN_T4` (`CAN1`) for MTDriver boards `0x65` and `0x66` — applies `GEAR_RATIO` (`19.2f`) and left-wheel inversion (`FL, RL * -1`) before sending `0x02` speed frames, and tracks board connection via `0x08` status frames |
+| `lib/MotorCanDriver/` | Wraps `FlexCAN_T4` (`CAN1`) for MTDriver boards `0x65` and `0x66` — applies the sole exponential velocity ramp (`math_utils::computeExpTau` / `expRampStep` at `MOTOR_CAN_ACCEL_MPS2`), `GEAR_RATIO` (`19.2f`), and left-wheel inversion (`FL, RL * -1`) before sending `0x02` speed frames (instant `0 RPM` on `stopAll()`) |
 | `lib/Ros1Serial/` | Sliding-window binary parser (`H2LParser` / `Ros1SerialRx`) on `Serial1` (`1,000,000` baud, 512-byte expanded RX buffer) for 71-byte `FRAME_HIGH_2_LOW` (`#f ... \r\n`) and 33-byte `FRAME_LOW_2_HIGH` structs |
 | `include/debug_serial.h`, `src/debug_serial.cpp` | Centralized Serial Monitor debug output, boot/CrashReport diagnostics, periodic `[JOY]`/`[DIST]` telemetry, and interactive command parser |
 | `src/main.cpp` | Runs the `100 Hz` control loop (`50 Hz` CAN TX) and wires modules with `debug_serial` |
 
 ### Safety Mechanisms & Serial Commands
 - **Fail-safe**:
-  - In `JOY` mode, losing the Zigbee signal for more than `400 ms` immediately zeroes `(vx, vy, omega)`. When ROS1 `Serial1` (`hl`) is active, `_Ry` rotates directly and auto-locks heading via `HeadingController` once the robot settles to a stop (`L1`/`R1` step `±90°` relative on rising edge, double-tap `180°`); if `Serial1` drops out, `L1`/`R1` are locked out and `_Ry` runs purely open-loop. Holding `square` temporarily runs `RobotRuntime(rt)` using ROS1 `Serial1` pose; releasing `square` (or losing `Serial1`) stops & resets the mission and returns immediately to `JOY`.
+  - In `JOY` mode, releasing sticks (`0` wheel RPM) or losing the Zigbee signal (`> 400 ms`) cuts MotorCAN immediately to `0 RPM` without exponential ramp-down (acceleration/direction changes still ramp smoothly via `MOTOR_CAN_ACCEL_MPS2`). When ROS1 `Serial1` (`hl`) is active, Field-Centric drive (`frame=FIELD`, referenced to `0°` ROS1 `yaw`) is enabled by default and can be toggled `FIELD <-> ROBOT` anytime with the `option` button; `_Ry` rotates directly and auto-locks heading via `HeadingController` once settled (`JOY_STOP_SETTLE_SEC`, `L1`/`R1` step `±90°` relative on rising edge, double-tap `180°`). If `Serial1` drops out, `L1`/`R1` are locked out and `JOY` falls back to open-loop Robot-Centric. Holding `square` temporarily runs `RobotRuntime(rt)` using ROS1 `Serial1` pose; releasing `square` (or losing `Serial1`) stops & resets the mission and returns immediately to `JOY`.
   - In `DISTANCE` mode, `motionEnabled` defaults to `false` (`0 RPM`) until a goal is commanded, and losing ROS1 `Serial1` frames for more than `400 ms` forces `0 RPM` immediately.
-- **Mode Switching**: Boots into `JOY` mode by default and can switch between `JOY` and `DISTANCE` via Serial (`mode joy` / `mode dist`) or the controller `option` button (rising edge). Pressing `cross` stops motion in `DISTANCE` mode.
+- **Mode & Frame Switching**: Boots into `JOY` mode (`frame=FIELD`) by default. Press `option` on the joystick to toggle `FIELD <-> ROBOT` frame in `JOY` mode. Switch between `JOY` and `DISTANCE` via Serial (`mode joy` / `mode dist`); pressing `cross` stops motion in `DISTANCE` mode.
 - **Serial Monitor Commands (`115200` baud)**:
   - `mode joy` / `mode dist` — Switch active control mode
   - `g <x> <y> [yaw_deg]` — Set target `(x, y)` in meters and optional target `yaw` in degrees (`DISTANCE` mode)
@@ -81,6 +82,7 @@ flowchart LR
   - `hpid [kp ki kd]` — Display or update `HeadingController` PID gains live (used by both `JOY` heading hold and `DISTANCE`)
   - `dbg <0|1>` — Toggle periodic `500 ms` serial status printing
   - `joy` / `ros` — Print detailed joystick state or latest ROS1 `FRAME_HIGH_2_LOW` summary
+  - `led` / `led <pin|all> <on|off|toggle>` — Show status or control LED outputs (`37, 36, 33`)
   - `0` or `stop` — Stop all motors immediately (`0 RPM`)
   - `h` — Show command help menu
 

@@ -12,8 +12,8 @@ struct JoyAxesInput {
   bool l1 = false;
   bool r1 = false;
   bool linkAlive = false;
-  uint8_t l2 = 0;   // Analog trigger L2 (0..255) -> linear speed/accel boost
-  uint8_t r2 = 0;   // Analog trigger R2 (0..255) -> angular speed/accel boost
+  uint8_t l2 = 0;   // Analog trigger L2 (0..255) -> linear speed boost
+  uint8_t r2 = 0;   // Analog trigger R2 (0..255) -> angular speed boost
 };
 
 struct JoyDriveOutput {
@@ -23,40 +23,37 @@ struct JoyDriveOutput {
   bool headingActive = false;
 };
 
-/// Maps PS4 joystick axes & L1/R1 buttons to (Vx, Vy, omega).
-/// When High-level yaw is available, _Ry spins open-loop and auto-locks
-/// HeadingController at the resting yaw once stopped; L1/R1 step ±90 deg.
-/// Falls back to open-loop _Ry if High-level link is offline.
+/// Maps PS4 joystick axes & L1/R1/L2/R2 to (Vx, Vy, omega).
+/// Outputs direct target velocities (motor-level acceleration is handled by
+/// MotorCanDriver). Auto-locks HeadingController once settled after _Ry stop.
 class JoyDriveController {
  public:
   JoyDriveController(float maxLinearVel, float maxAngularVel,
-                     float btnAngularVel, float linearAccel,
-                     float angularAccel, int8_t signVx, int8_t signVy,
+                     float btnAngularVel, int8_t signVx, int8_t signVy,
                      int8_t signOmega);
 
   void setBoostLimits(float boostLinearVel, float boostAngularVel,
-                      float boostLinearAccel, float boostAngularAccel,
                       uint8_t triggerOffset = 10);
+  void setStopSettleSec(float settleSec);
   void reset();
   RobotVelocity compute(const JoyAxesInput& input, float dt);
   JoyDriveOutput computeWithHeading(const JoyAxesInput& input,
                                     float currentYawRad, bool hlAlive,
-                                    HeadingController& headingCtrl, float dt);
+                                    HeadingController& headingCtrl, float dt,
+                                    bool motorsSettled = true,
+                                    bool fieldCentric = false);
 
  private:
-  void updateLinearVelocity(const JoyAxesInput& input, float dt);
-  void computeAngularLimits(uint8_t r2Raw, float& outMaxVel,
-                            float& outAccel) const;
+  void updateLinearVelocity(const JoyAxesInput& input, float currentYawRad,
+                            bool fieldCentric);
+  float computeMaxAngularVel(uint8_t r2Raw) const;
 
   float maxLinearVel_;
   float maxAngularVel_;
   float btnAngularVel_;
-  float linearAccel_;
-  float angularAccel_;
   float boostLinearVel_;
   float boostAngularVel_;
-  float boostLinearAccel_;
-  float boostAngularAccel_;
+  float stopSettleSec_ = 0.08f;
   uint8_t triggerOffset_ = 10;
   int8_t signVx_;
   int8_t signVy_;

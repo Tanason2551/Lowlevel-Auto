@@ -5,9 +5,6 @@
 #include "math_utils.h"
 
 namespace {
-constexpr float STOP_SETTLE_SEC = 0.08f;
-constexpr float OMEGA_STOP_EPS = 1e-4f;
-
 float normalizeAxis(int8_t raw) {
   return math_utils::clamp(static_cast<float>(raw) / 127.0f, -1.0f, 1.0f);
 }
@@ -27,55 +24,53 @@ float lerp(float a, float b, float t) {
 }  // namespace
 
 JoyDriveController::JoyDriveController(float maxLinearVel, float maxAngularVel,
-                                       float btnAngularVel, float linearAccel,
-                                       float angularAccel, int8_t signVx,
+                                       float btnAngularVel, int8_t signVx,
                                        int8_t signVy, int8_t signOmega)
     : maxLinearVel_(fabsf(maxLinearVel)),
       maxAngularVel_(fabsf(maxAngularVel)),
       btnAngularVel_(fabsf(btnAngularVel)),
-      linearAccel_(fabsf(linearAccel)),
-      angularAccel_(fabsf(angularAccel)),
       boostLinearVel_(fabsf(maxLinearVel)),
       boostAngularVel_(fabsf(maxAngularVel)),
-      boostLinearAccel_(fabsf(linearAccel)),
-      boostAngularAccel_(fabsf(angularAccel)),
       signVx_(signVx >= 0 ? 1 : -1),
       signVy_(signVy >= 0 ? 1 : -1),
       signOmega_(signOmega >= 0 ? 1 : -1) {}
 
 void JoyDriveController::setBoostLimits(float boostLinearVel,
                                         float boostAngularVel,
-                                        float boostLinearAccel,
-                                        float boostAngularAccel,
                                         uint8_t triggerOffset) {
   boostLinearVel_ = fmaxf(maxLinearVel_, fabsf(boostLinearVel));
   boostAngularVel_ = fmaxf(maxAngularVel_, fabsf(boostAngularVel));
-  boostLinearAccel_ = fmaxf(linearAccel_, fabsf(boostLinearAccel));
-  boostAngularAccel_ = fmaxf(angularAccel_, fabsf(boostAngularAccel));
   triggerOffset_ = triggerOffset;
 }
 
-void JoyDriveController::updateLinearVelocity(const JoyAxesInput& input,
-                                              float dt) {
-  const float boost = normalizeTrigger(input.l2, triggerOffset_);
-  const float effMaxVel = lerp(maxLinearVel_, boostLinearVel_, boost);
-  const float effAccel = lerp(linearAccel_, boostLinearAccel_, boost);
-  const float targetVx =
-      normalizeAxis(input.lx) * static_cast<float>(signVx_) * effMaxVel;
-  const float targetVy =
-      normalizeAxis(input.ly) * static_cast<float>(signVy_) * effMaxVel;
-
-  lastVel_.vx = math_utils::slewRateLimit(lastVel_.vx, targetVx, effAccel, dt);
-  lastVel_.vy = math_utils::slewRateLimit(lastVel_.vy, targetVy, effAccel, dt);
-  // lastVel_.vx =targetVx;
-  // lastVel_.vy =targetVy;
+void JoyDriveController::setStopSettleSec(float settleSec) {
+  stopSettleSec_ = fmaxf(0.0f, settleSec);
 }
 
-void JoyDriveController::computeAngularLimits(uint8_t r2Raw, float& outMaxVel,
-                                              float& outAccel) const {
+void JoyDriveController::updateLinearVelocity(const JoyAxesInput& input,
+                                              float currentYawRad,
+                                              bool fieldCentric) {
+  const float boost = normalizeTrigger(input.l2, triggerOffset_);
+  const float effMaxVel = lerp(maxLinearVel_, boostLinearVel_, boost);
+  const float cmdVx =
+      normalizeAxis(input.lx) * static_cast<float>(signVx_) * effMaxVel;
+  const float cmdVy =
+      normalizeAxis(input.ly) * static_cast<float>(signVy_) * effMaxVel;
+
+  if (fieldCentric) {
+    const float c = cosf(currentYawRad);
+    const float s = sinf(currentYawRad);
+    lastVel_.vx = cmdVx * c + cmdVy * s;
+    lastVel_.vy = -cmdVx * s + cmdVy * c;
+  } else {
+    lastVel_.vx = cmdVx;
+    lastVel_.vy = cmdVy;
+  }
+}
+
+float JoyDriveController::computeMaxAngularVel(uint8_t r2Raw) const {
   const float boost = normalizeTrigger(r2Raw, triggerOffset_);
-  outMaxVel = lerp(maxAngularVel_, boostAngularVel_, boost);
-  outAccel = lerp(angularAccel_, boostAngularAccel_, boost);
+  return lerp(maxAngularVel_, boostAngularVel_, boost);
 }
 
 void JoyDriveController::reset() {
@@ -88,18 +83,16 @@ void JoyDriveController::reset() {
   prevR1_ = false;
 }
 
-RobotVelocity JoyDriveController::compute(const JoyAxesInput& input, float dt) {
+RobotVelocity JoyDriveController::compute(const JoyAxesInput& input,
+                                          float /*dt*/) {
   if (!input.linkAlive) {
     reset();
     return RobotVelocity{};
   }
 
-  updateLinearVelocity(input, dt);
+  updateLinearVelocity(input, 0.0f, false);
 
-  float effMaxAngVel = maxAngularVel_;
-  float effAngAccel = angularAccel_;
-  computeAngularLimits(input.r2, effMaxAngVel, effAngAccel);
-
+  const float effMaxAngVel = computeMaxAngularVel(input.r2);
   float targetOmega = 0.0f;
   if (input.l1 && !input.r1) {
     targetOmega = btnAngularVel_;   // L1: rotate left (+CCW)
@@ -110,15 +103,14 @@ RobotVelocity JoyDriveController::compute(const JoyAxesInput& input, float dt) {
                   effMaxAngVel;
   }
 
-  lastVel_.omega =
-      math_utils::slewRateLimit(lastVel_.omega, targetOmega, effAngAccel, dt);
-
+  lastVel_.omega = targetOmega;
   return lastVel_;
 }
 
 JoyDriveOutput JoyDriveController::computeWithHeading(
     const JoyAxesInput& input, float currentYawRad, bool hlAlive,
-    HeadingController& headingCtrl, float dt) {
+    HeadingController& headingCtrl, float dt, bool motorsSettled,
+    bool fieldCentric) {
   JoyDriveOutput out;
   if (!input.linkAlive) {
     reset();
@@ -126,11 +118,8 @@ JoyDriveOutput JoyDriveController::computeWithHeading(
     return out;
   }
 
-  updateLinearVelocity(input, dt);
-
-  float effMaxAngVel = maxAngularVel_;
-  float effAngAccel = angularAccel_;
-  computeAngularLimits(input.r2, effMaxAngVel, effAngAccel);
+  updateLinearVelocity(input, currentYawRad, hlAlive && fieldCentric);
+  const float effMaxAngVel = computeMaxAngularVel(input.r2);
 
   if (!hlAlive) {
     // Open-loop _Ry fallback; lock L1/R1 ±90 deg turns while yaw is offline.
@@ -143,10 +132,8 @@ JoyDriveOutput JoyDriveController::computeWithHeading(
     prevL1_ = input.l1;
     prevR1_ = input.r1;
 
-    const float targetOmega = normalizeAxis(input.ry) *
-                              static_cast<float>(signOmega_) * effMaxAngVel;
-    lastVel_.omega =
-        math_utils::slewRateLimit(lastVel_.omega, targetOmega, effAngAccel, dt);
+    lastVel_.omega = normalizeAxis(input.ry) *
+                     static_cast<float>(signOmega_) * effMaxAngVel;
     out.vel = lastVel_;
     out.headingActive = false;
     return out;
@@ -172,8 +159,7 @@ JoyDriveOutput JoyDriveController::computeWithHeading(
   if (fabsf(stickRateRad) > 0.0f) {
     manualSpin_ = true;
     stopSettleTimer_ = 0.0f;
-    lastVel_.omega =
-        math_utils::slewRateLimit(lastVel_.omega, stickRateRad, effAngAccel, dt);
+    lastVel_.omega = stickRateRad;
     targetYawRad_ = math_utils::wrapAngle(currentYawRad);
     out.vel = lastVel_;
     out.targetYawRad = targetYawRad_;
@@ -181,19 +167,17 @@ JoyDriveOutput JoyDriveController::computeWithHeading(
     return out;
   }
 
-  // After _Ry release, decelerate to rest and settle before locking heading.
+  // Wait for MotorCAN ramp + physical settle after releasing _Ry before lock.
   if (manualSpin_) {
     if (!l1Edge && !r1Edge) {
-      lastVel_.omega =
-          math_utils::slewRateLimit(lastVel_.omega, 0.0f, angularAccel_, dt);
-      if (fabsf(lastVel_.omega) <= OMEGA_STOP_EPS && dt > 0.0f) {
-        lastVel_.omega = 0.0f;
+      lastVel_.omega = 0.0f;
+      if (motorsSettled && dt > 0.0f) {
         stopSettleTimer_ += dt;
       } else {
         stopSettleTimer_ = 0.0f;
       }
 
-      if (stopSettleTimer_ < STOP_SETTLE_SEC) {
+      if (stopSettleTimer_ < stopSettleSec_) {
         targetYawRad_ = math_utils::wrapAngle(currentYawRad);
         out.vel = lastVel_;
         out.targetYawRad = targetYawRad_;

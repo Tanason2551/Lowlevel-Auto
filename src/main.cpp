@@ -1,5 +1,6 @@
 #include <Arduino.h>
 
+#include <LedBank.h>
 #include <joy.h>
 #include <motor_can_driver.h>
 #include <ros1_serial_rx.h>
@@ -20,20 +21,17 @@
 static DistanceController distanceCtrl(cfg::DIST_KP, cfg::DIST_KI, cfg::DIST_KD,
                                        cfg::DIST_INTEGRAL_LIMIT,
                                        cfg::MAX_LINEAR_VEL,
-                                       cfg::MAX_LINEAR_ACCEL,
                                        cfg::POS_TOLERANCE_M);
 
 static HeadingController headingCtrl(cfg::HEAD_KP, cfg::HEAD_KI, cfg::HEAD_KD,
                                      cfg::HEAD_INTEGRAL_LIMIT_DEG,
                                      cfg::MAX_ANGULAR_VEL_DEG,
-                                     cfg::MAX_ANGULAR_ACCEL_DEG,
                                      cfg::YAW_TOLERANCE_DEG);
 
 static JoyDriveController joyDrive(
     cfg::JOY_MAX_LINEAR_VEL,
     math_utils::degToRad(cfg::JOY_MAX_ANGULAR_VEL_DEG),
-    math_utils::degToRad(cfg::JOY_BTN_ANGULAR_VEL_DEG), cfg::JOY_LINEAR_ACCEL,
-    math_utils::degToRad(cfg::JOY_ANGULAR_ACCEL_DEG), cfg::JOY_SIGN_VX,
+    math_utils::degToRad(cfg::JOY_BTN_ANGULAR_VEL_DEG), cfg::JOY_SIGN_VX,
     cfg::JOY_SIGN_VY, cfg::JOY_SIGN_OMEGA);
 
 static MecanumKinematics kinematics(cfg::WHEEL_RADIUS, cfg::HALF_LENGTH_X,
@@ -41,11 +39,23 @@ static MecanumKinematics kinematics(cfg::WHEEL_RADIUS, cfg::HALF_LENGTH_X,
 
 static MotorCanDriver canMotor;
 static Ros1SerialRx rosRx;
+static LedOutput ledOutputs[] = {
+    LedOutput(cfg::LED_PINS[0], cfg::LED_ACTIVE_HIGH),
+    LedOutput(cfg::LED_PINS[1], cfg::LED_ACTIVE_HIGH),
+    LedOutput(cfg::LED_PINS[2], cfg::LED_ACTIVE_HIGH),
+};
+static LedBank ledBank(ledOutputs, sizeof(ledOutputs) / sizeof(ledOutputs[0]));
 
 static DriveMode driveMode = DriveMode::JOY;
 static P2PInputState inputState;
 static SerialContext serialCtx;
 static P2PMission squareMission;
+static bool joyFieldCentric = cfg::JOY_FIELD_CENTRIC_DEFAULT;
+
+static bool isWheelRpmZero(const WheelRPM& rpm) {
+  return fabsf(rpm.fl) < 1e-3f && fabsf(rpm.fr) < 1e-3f &&
+         fabsf(rpm.rl) < 1e-3f && fabsf(rpm.rr) < 1e-3f;
+}
 
 static void resetP2PControllers() {
   distanceCtrl.reset();
@@ -101,11 +111,11 @@ static void updatePoseAndGoal(uint32_t nowMs, Pose2D& poseOut, Goal2D& goalOut,
 static void handleJoyModeButtons(uint32_t nowMs) {
   static bool prevOption = false;
   const bool alive = joy.isLinkAlive(nowMs);
-  const bool optionNow = alive && joy.option;
+  const bool optionNow = alive && (driveMode == DriveMode::JOY) && joy.option;
 
   if (optionNow && !prevOption) {
-    setDriveMode(driveMode == DriveMode::JOY ? DriveMode::DISTANCE
-                                             : DriveMode::JOY);
+    joyFieldCentric = !joyFieldCentric;
+    debug_serial::printJoyFrameChanged(Serial, joyFieldCentric);
   }
   prevOption = optionNow;
 
@@ -144,9 +154,20 @@ void setup() {
   joyDrive.setBoostLimits(
       cfg::JOY_BOOST_MAX_LINEAR_VEL,
       math_utils::degToRad(cfg::JOY_BOOST_MAX_ANGULAR_VEL_DEG),
-      cfg::JOY_BOOST_LINEAR_ACCEL,
-      math_utils::degToRad(cfg::JOY_BOOST_ANGULAR_ACCEL_DEG),
       cfg::JOY_TRIGGER_OFFSET);
+  joyDrive.setStopSettleSec(cfg::JOY_STOP_SETTLE_SEC);
+
+  KinematicCompensation kinComp;
+  kinComp.scaleVx = cfg::KIN_SCALE_VX;
+  kinComp.scaleVy = cfg::KIN_SCALE_VY;
+  kinComp.scaleOmega = cfg::KIN_SCALE_OMEGA;
+  kinComp.corOffsetXM = cfg::KIN_COR_OFFSET_X_M;
+  kinComp.corOffsetYM = cfg::KIN_COR_OFFSET_Y_M;
+  kinComp.rotLeadSec = cfg::KIN_ROT_LEAD_SEC;
+  for (uint8_t i = 0; i < 4; i++) {
+    kinComp.wheelScale[i] = cfg::KIN_WHEEL_SCALE[i];
+  }
+  kinematics.setCompensation(kinComp);
 
   MotorCanConfig canCfg;
   canCfg.canBaud = cfg::CAN_BAUD;
@@ -154,13 +175,17 @@ void setup() {
   canCfg.boardIdFront = cfg::BOARD_ID_FRONT;
   canCfg.maxSafeRpm = cfg::MAX_SAFE_CAN_RPM;
   canCfg.gearRatio = cfg::GEAR_RATIO;
+  canCfg.wheelRadiusM = cfg::WHEEL_RADIUS;
+  canCfg.accelMps2 = cfg::MOTOR_CAN_ACCEL_MPS2;
   for (uint8_t i = 0; i < 4; i++) {
     canCfg.wheelSign[i] = cfg::WHEEL_SIGN[i];
   }
+  canCfg.txIntervalMs = cfg::CAN_TX_INTERVAL_MS;
   canCfg.interframeGapUs = cfg::MIN_INTERFRAME_GAP_US;
   canCfg.rxTimeoutMs = cfg::CAN_RX_TIMEOUT_MS;
   canCfg.debugPrintMs = cfg::DEBUG_PRINT_MS;
   canMotor.begin(canCfg);
+  ledBank.begin();
 
   initPoseAndGoalSource();
 
@@ -169,6 +194,7 @@ void setup() {
   serialCtx.joy = &joy;
   serialCtx.rosRx = &rosRx;
   serialCtx.headingCtrl = &headingCtrl;
+  serialCtx.leds = &ledBank;
   serialCtx.setDriveMode = setDriveMode;
   serialCtx.stopAll = stopAllMotion;
   serialCtx.resetP2P = resetP2PControllers;
@@ -189,6 +215,7 @@ void loop() {
   static JoyDriveOutput lastJoyOut{};
   static WheelRPM lastRpm{};
   static bool wasSquareP2P = false;
+  static bool wasJoyZero = true;
 
   const uint32_t nowUs = micros();
   const uint32_t nowMs = millis();
@@ -212,7 +239,7 @@ void loop() {
         if (readHighLevelPose(nowMs, inputState.pose)) {
           squareMission.beginTick(inputState.pose, distanceCtrl, headingCtrl,
                                   kinematics, dt);
-          RobotRuntime(squareMission);
+          RobotRuntime(squareMission, &ledBank);
           squareMission.endTick();
           const P2PStepOutput& p2pOut = squareMission.output();
           lastVel = p2pOut.vel;
@@ -237,7 +264,8 @@ void loop() {
         const JoyAxesInput joyIn{joy._Lx, joy._Ly, joy._Ry, joy.L1,
                                  joy.R1,  joyAlive, joy.L2,  joy.R2};
         lastJoyOut = joyDrive.computeWithHeading(
-            joyIn, hlPose.yawRad, hlAlive, headingCtrl, dt);
+            joyIn, hlPose.yawRad, hlAlive, headingCtrl, dt,
+            canMotor.isRampSettled(), joyFieldCentric);
         lastVel = lastJoyOut.vel;
         lastRpm = kinematics.inverseKinematics(lastVel);
       }
@@ -267,7 +295,20 @@ void loop() {
       }
     }
 
-    canMotor.setWheelRpms(lastRpm.fl, lastRpm.fr, lastRpm.rl, lastRpm.rr);
+    const bool joyZeroStop = (driveMode == DriveMode::JOY) &&
+                             !squareP2PActive && isWheelRpmZero(lastRpm);
+    if (joyZeroStop) {
+      if (!wasJoyZero) {
+        canMotor.stopAll();
+        lastCanTxMs = nowMs;
+      } else {
+        canMotor.setWheelRpms(0.0f, 0.0f, 0.0f, 0.0f);
+      }
+      wasJoyZero = true;
+    } else {
+      wasJoyZero = false;
+      canMotor.setWheelRpms(lastRpm.fl, lastRpm.fr, lastRpm.rl, lastRpm.rr);
+    }
   }
 
   if (nowMs - lastCanTxMs >= cfg::CAN_TX_INTERVAL_MS) {
@@ -281,6 +322,7 @@ void loop() {
   snap.hlLinkAlive = rosRx.isLinkAlive(nowMs, cfg::HL_TIMEOUT_MS);
   snap.motionEnabled = inputState.motionEnabled;
   snap.squareP2PActive = squareP2PActive;
+  snap.joyFieldCentric = joyFieldCentric;
   snap.p2pStep = squareMission.activeStep();
   snap.p2pDone = squareMission.isFinished();
   snap.pose = inputState.pose;

@@ -9,6 +9,7 @@
 #include "joy_drive.h"
 #include "kinematics.h"
 
+class LedBank;
 class MotorCanDriver;
 class Ros1SerialRx;
 struct JOY;
@@ -28,6 +29,7 @@ struct TelemetrySnapshot {
   bool hlLinkAlive = false;
   bool motionEnabled = false;
   bool squareP2PActive = false;
+  bool joyFieldCentric = true;
   size_t p2pStep = 0;
   bool p2pDone = false;
   Pose2D pose{};
@@ -43,6 +45,7 @@ struct SerialContext {
   const JOY* joy = nullptr;
   const Ros1SerialRx* rosRx = nullptr;
   HeadingController* headingCtrl = nullptr;
+  LedBank* leds = nullptr;
   void (*setDriveMode)(DriveMode nextMode) = nullptr;
   void (*stopAll)() = nullptr;
   void (*resetP2P)() = nullptr;
@@ -64,6 +67,9 @@ void printModeChanged(Print& out, DriveMode mode);
 
 /// Print notification when joystick Cross button stops DISTANCE mode.
 void printJoyStoppedDistance(Print& out);
+
+/// Print notification when Option toggles JOY Field-Centric vs Robot-Centric.
+void printJoyFrameChanged(Print& out, bool fieldCentric);
 
 /// Non-blocking Serial Monitor command reader and dispatcher.
 void pollCommands(Stream& port, Print& out, SerialContext& ctx);

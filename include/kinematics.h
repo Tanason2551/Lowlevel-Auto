@@ -13,16 +13,28 @@ struct WheelRPM {
   float rr = 0.0f;  // Rear-Right
 };
 
+struct KinematicCompensation {
+  float scaleVx = 1.0f;
+  float scaleVy = 1.0f;
+  float scaleOmega = 1.0f;
+  float corOffsetXM = 0.0f;
+  float corOffsetYM = 0.0f;
+  float rotLeadSec = 0.0f;
+  float wheelScale[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+};
 
 class MecanumKinematics {
  public:
   MecanumKinematics(float wheelRadiusM, float halfLengthXM, float halfWidthYM,
                     float maxWheelRpm);
 
+  void setCompensation(const KinematicCompensation& comp);
+  const KinematicCompensation& compensation() const { return comp_; }
+
   /// Convert polar speed (Vr, phi) + omega into robot-frame (Vx, Vy, omega).
   RobotVelocity movingSystem(float vr, float phiRad, float omega = 0.0f) const;
 
-  /// Compute 4-wheel RPMs with proportional desaturation when exceeding max RPM.
+  /// Compute 4-wheel RPMs with compensation and proportional desaturation.
   WheelRPM inverseKinematics(const RobotVelocity& vel) const;
 
  private:
@@ -30,4 +42,5 @@ class MecanumKinematics {
   float halfLengthXM_;
   float halfWidthYM_;
   float maxWheelRpm_;
+  KinematicCompensation comp_{};
 };

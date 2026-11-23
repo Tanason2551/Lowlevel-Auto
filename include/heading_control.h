@@ -7,12 +7,11 @@ struct HeadingControlOutput {
   bool atGoal = true;
 };
 
-/// Closed-loop heading controller (tuning parameters in deg, deg/s, deg/s^2).
+/// Closed-loop heading controller (tuning parameters in deg, deg/s).
 class HeadingController {
  public:
   HeadingController(float kp, float ki, float kd, float integralLimitDeg,
-                    float maxAngularVelDeg, float maxAngularAccelDeg,
-                    float yawToleranceDeg);
+                    float maxAngularVelDeg, float yawToleranceDeg);
 
   void reset();
   void setGains(float kp, float ki, float kd);
@@ -28,11 +27,9 @@ class HeadingController {
   float kd_;
   float integralLimitDeg_;
   float maxAngularVelDeg_;
-  float maxAngularAccelDeg_;
   float yawToleranceDeg_;
 
   float integralDeg_ = 0.0f;
   float prevYawRad_ = 0.0f;
   bool hasPrevYaw_ = false;
-  float lastOmegaDeg_ = 0.0f;
 };

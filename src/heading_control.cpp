@@ -7,21 +7,18 @@
 HeadingController::HeadingController(float kp, float ki, float kd,
                                      float integralLimitDeg,
                                      float maxAngularVelDeg,
-                                     float maxAngularAccelDeg,
                                      float yawToleranceDeg)
     : kp_(kp),
       ki_(ki),
       kd_(kd),
       integralLimitDeg_(fabsf(integralLimitDeg)),
       maxAngularVelDeg_(fabsf(maxAngularVelDeg)),
-      maxAngularAccelDeg_(fabsf(maxAngularAccelDeg)),
       yawToleranceDeg_(fabsf(yawToleranceDeg)) {}
 
 void HeadingController::reset() {
   integralDeg_ = 0.0f;
   prevYawRad_ = 0.0f;
   hasPrevYaw_ = false;
-  lastOmegaDeg_ = 0.0f;
 }
 
 void HeadingController::setGains(float kp, float ki, float kd) {
@@ -45,7 +42,6 @@ HeadingControlOutput HeadingController::compute(float currentYawRad,
     out.omegaDeg = 0.0f;
     out.omegaRad = 0.0f;
     integralDeg_ = 0.0f;
-    lastOmegaDeg_ = 0.0f;
     prevYawRad_ = currentYawRad;
     hasPrevYaw_ = true;
     return out;
@@ -64,13 +60,9 @@ HeadingControlOutput HeadingController::compute(float currentYawRad,
   prevYawRad_ = currentYawRad;
   hasPrevYaw_ = true;
 
-  const float rawOmegaDeg = math_utils::clamp(
+  out.omegaDeg = math_utils::clamp(
       kp_ * out.yawErrorDeg + ki_ * integralDeg_ - kd_ * yawRateDeg,
       -maxAngularVelDeg_, maxAngularVelDeg_);
-
-  lastOmegaDeg_ = math_utils::slewRateLimit(lastOmegaDeg_, rawOmegaDeg,
-                                            maxAngularAccelDeg_, dt);
-  out.omegaDeg = lastOmegaDeg_;
-  out.omegaRad = math_utils::degToRad(lastOmegaDeg_);
+  out.omegaRad = math_utils::degToRad(out.omegaDeg);
   return out;
 }
