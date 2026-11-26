@@ -13,16 +13,17 @@
 void RobotRuntime(P2PMission& rt) {
   if (!rt.moveP2PTimed(0.0f, 0.0f, 0.0f)) return;
   if (!rt.moveP2PTimed(1.0f, 0.0f, 0.0f)) return;
-  if (!rt.moveP2PTimed(1.0f, -1.0f, 0.0f)) return;
-  if (!rt.moveP2PTimed(0.0f, -1.0f, 0.0f)) return;
+  // if (!rt.moveP2PTimed(1.0f, -1.0f, 0.0f)) return;
+  // if (!rt.moveP2PTimed(0.0f, -1.0f, 0.0f)) return;
   if (!rt.moveP2PTimed(0.0f, 0.0f, 0.0f)) return;
   rt.holdLast();
 }
 
 // void RobotRuntime(P2PMission& rt) {
-//   if (!rt.moveP2PCruise(0.5f, 0.0f, 90.0f,0.10f)) return;
-//   if (!rt.moveP2P(1.0f, -1.0f, 0.0f)) return;
-//   if (!rt.moveP2PCruise(0.5f, -1.0f, 90.0f,0.10f)) return;
+//   if (!rt.moveP2PTimed(0.0f, 0.0f, 0.0f)) return;
+//   if (!rt.moveP2PCruise(0.5f, -0.5f, 0.0f,0.05f)) return;
+//   if (!rt.moveP2P(1.3f, 0.0f, 0.0f)) return;
+//   // if (!rt.moveP2PCruise(0.5f, -1.0f, 0.0f,0.05f)) return;
 //   if (!rt.moveP2P(0.0f, 0.0f, 0.0f)) return;
 //   rt.holdLast();
 // }

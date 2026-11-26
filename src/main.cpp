@@ -222,7 +222,7 @@ void loop() {
     const float dt = static_cast<float>(nowUs - lastControlUs) * 1e-6f;
     lastControlUs = nowUs;
 
-    if (driveMode == DriveMode::JOY) {
+    if (driveMode == DriveMode::JOY) { // DriveMode::JOY
       if (squareP2PActive) {
         if (!wasSquareP2P) {
           squareMission.reset();
@@ -266,7 +266,7 @@ void loop() {
       wasSquareP2P = squareP2PActive;
     } 
     
-    else {
+    else {// DriveMode::DISTANCE
       wasSquareP2P = false;
       Pose2D pose;
       Goal2D goal;
@@ -298,15 +298,16 @@ void loop() {
         canMotor.stopAll();
         lastCanTxMs = nowMs;
       } else {
-        canMotor.setWheelRpms(0.0f, 0.0f, 0.0f, 0.0f);
+        canMotor.setWheelRpms(0.0f, 0.0f, 0.0f, 0.0f); 
       }
       wasJoyZero = true;
     } else {
       wasJoyZero = false;
-      canMotor.setWheelRpms(lastRpm.fl, lastRpm.fr, lastRpm.rl, lastRpm.rr);
+      canMotor.setWheelRpms(lastRpm.fl, lastRpm.fr, lastRpm.rl, lastRpm.rr); //command wheel RPMs to CAN driver
     }
   }
 
+  //send CAN motor commands at a fixed interval, even if the control loop is running faster
   if (nowMs - lastCanTxMs >= cfg::CAN_TX_INTERVAL_MS) {
     lastCanTxMs = nowMs;
     canMotor.sendSpeeds();
