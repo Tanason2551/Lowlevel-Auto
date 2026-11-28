@@ -47,6 +47,10 @@ void JoyDriveController::setStopSettleSec(float settleSec) {
   stopSettleSec_ = fmaxf(0.0f, settleSec);
 }
 
+void JoyDriveController::setHeadingHoldToleranceDeg(float tolDeg) {
+  headHoldTolDeg_ = tolDeg;
+}
+
 void JoyDriveController::updateLinearVelocity(const JoyAxesInput& input,
                                               float currentYawRad,
                                               bool fieldCentric) {
@@ -202,8 +206,8 @@ JoyDriveOutput JoyDriveController::computeWithHeading(
         math_utils::wrapAngle(targetYawRad_ - math_utils::degToRad(90.0f));
   }
 
-  const HeadingControlOutput hOut =
-      headingCtrl.compute(currentYawRad, targetYawRad_, dt);
+  const HeadingControlOutput hOut = headingCtrl.computeWithTolerance(
+      currentYawRad, targetYawRad_, dt, headHoldTolDeg_);
   lastVel_.omega = hOut.omegaRad;
 
   out.vel = lastVel_;

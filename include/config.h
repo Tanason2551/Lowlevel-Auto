@@ -24,15 +24,15 @@ constexpr int8_t WHEEL_SIGN[4] = {-1, 1, -1, 1};
 
 // Kinematic Compensation
 constexpr float KIN_SCALE_VX       = 1.00f;  // Scale on robot-frame Vx
-constexpr float KIN_SCALE_VY       = 0.98f;  // Scale on robot-frame Vy (>1 if sideways slips)
+constexpr float KIN_SCALE_VY       = 1.00f;  // Scale on robot-frame Vy (>1 if sideways slips)
 constexpr float KIN_SCALE_OMEGA    = 1.00f;  // Scale on omega (scrub radius compensation)
 constexpr float KIN_COR_OFFSET_X_M = 0.00f;  // Center of rotation X offset (+front, m)
 constexpr float KIN_COR_OFFSET_Y_M = 0.00f;  // Center of rotation Y offset (+left, m)
 constexpr float KIN_ROT_LEAD_SEC   = 0.00f; // Rotational phase lead when moving + spinning (s)
-constexpr float KIN_WHEEL_SCALE[4] = {0.95f, 1.00f, 0.95f, 1.00f};  // [FL, FR, RL, RR] trim
+constexpr float KIN_WHEEL_SCALE[4] = {1.00f, 1.00f, 1.0f, 1.00f};  // [FL, FR, RL, RR] trim
 
 // ====================================================================
-// Motor CAN Bus & Output Exponential Acceleration (CAN1: TX=22, RX=23)
+// Motor CAN Bus & Robot-Frame Velocity Ramp (CAN1: TX=22, RX=23)
 // ====================================================================
 constexpr uint32_t CAN_BAUD              = 1000000;  
 constexpr uint32_t CAN_TX_INTERVAL_MS    = 20;       // 50 Hz
@@ -43,7 +43,10 @@ constexpr uint8_t  BOARD_ID_REAR         = 0x65;     // M1=RL, M2=RR
 constexpr uint8_t  BOARD_ID_FRONT        = 0x66;     // M3=FL, M4=FR
 constexpr float    MAX_SAFE_CAN_RPM      = 8000.0f;  
 constexpr float    RPM_TO_CMD_SCALE      = 1.0f;
-constexpr float    MOTOR_CAN_ACCEL_MPS2  = 7.0f;     
+
+// Single-stage robot-frame slew rate before inverse kinematics (shared by JOY & P2P)
+constexpr float ROBOT_LINEAR_ACCEL_MPS2    = 3.50f;   // (Vx, Vy) accel limit (m/s^2)
+constexpr float ROBOT_ANGULAR_ACCEL_DEGPS2 = 720.0f;  // omega accel limit (deg/s^2)
 
 // =======================================
 // PS4 Zigbee Joystick (JOY Mode, Serial7)
@@ -71,6 +74,7 @@ constexpr float JOY_MAX_ANGULAR_VEL_DEG       = 60.0f;   // deg/s (~20% of 8000 
 constexpr float JOY_BOOST_MAX_LINEAR_VEL      = 2.0f;  // m/s (L2 = 255 -> ~8000 RPM)
 constexpr float JOY_BOOST_MAX_ANGULAR_VEL_DEG = 350.0f;  // deg/s (R2 = 255 -> ~8000 RPM)
 constexpr float JOY_BTN_ANGULAR_VEL_DEG       = 320.0f;   // deg/s (L1/R1 open-loop fallback)
+constexpr float JOY_HEAD_TOLERANCE_DEG        = 1.0f;    // Tighter heading-hold deadband in JOY mode (deg)
 
 // ================================
 // High-Level ROS1 Serial (Serial1)
@@ -98,9 +102,9 @@ constexpr float MAX_ANGULAR_VEL_DEG     = 180.0f;  // Max omega (deg/s)
 // constexpr float HEAD_KI                 = 0.75f;
 // constexpr float HEAD_KD                 = 2.00f;
 
-constexpr float HEAD_KP                 = 3.30f;
-constexpr float HEAD_KI                 = 0.10f;
-constexpr float HEAD_KD                 = 0.07f;
+constexpr float HEAD_KP                 = 4.2f;   // (deg/s) per deg error
+constexpr float HEAD_KI                 = 0.00f;
+constexpr float HEAD_KD                 = 1.90f;
 constexpr float HEAD_INTEGRAL_LIMIT_DEG = 30.0f;   // deg*s
 
 // Near-Goal Cut-Off Timer

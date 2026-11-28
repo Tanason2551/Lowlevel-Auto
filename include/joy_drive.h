@@ -35,6 +35,7 @@ class JoyDriveController {
   void setBoostLimits(float boostLinearVel, float boostAngularVel,
                       uint8_t triggerOffset = 10);
   void setStopSettleSec(float settleSec);
+  void setHeadingHoldToleranceDeg(float tolDeg);
   void reset();
   RobotVelocity compute(const JoyAxesInput& input, float dt);
   JoyDriveOutput computeWithHeading(const JoyAxesInput& input,
@@ -54,6 +55,7 @@ class JoyDriveController {
   float boostLinearVel_;
   float boostAngularVel_;
   float stopSettleSec_ = 0.08f;
+  float headHoldTolDeg_ = -1.0f;
   uint8_t triggerOffset_ = 10;
   int8_t signVx_;
   int8_t signVy_;

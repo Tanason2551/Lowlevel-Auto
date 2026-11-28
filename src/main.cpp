@@ -44,11 +44,43 @@ static DriveMode driveMode = DriveMode::JOY;
 static P2PInputState inputState;
 static SerialContext serialCtx;
 static P2PMission squareMission;
-static bool joyFieldCentric = cfg::JOY_FIELD_CENTRIC_DEFAULT;
+struct ExpAxisRamp {
+  float current = 0.0f;
+  float target = 0.0f;
+  float tauSec = 0.02f;
 
-static bool isWheelRpmZero(const WheelRPM& rpm) {
-  return fabsf(rpm.fl) < 1e-3f && fabsf(rpm.fr) < 1e-3f &&
-         fabsf(rpm.rl) < 1e-3f && fabsf(rpm.rr) < 1e-3f;
+  void reset() {
+    current = 0.0f;
+    target = 0.0f;
+    tauSec = 0.02f;
+  }
+
+  float step(float newTarget, float accel, float dt) {
+    if (fabsf(newTarget - target) > 1e-4f) {
+      tauSec = math_utils::computeExpTau(current, newTarget, accel);
+      target = newTarget;
+    }
+    current = math_utils::expRampStep(current, target, tauSec, accel, dt);
+    return current;
+  }
+};
+
+static bool joyFieldCentric = cfg::JOY_FIELD_CENTRIC_DEFAULT;
+static RobotVelocity rampedVel{};
+static ExpAxisRamp vxRamp{};
+static ExpAxisRamp vyRamp{};
+static ExpAxisRamp omegaRamp{};
+
+static void resetRampedVel() {
+  rampedVel = RobotVelocity{};
+  vxRamp.reset();
+  vyRamp.reset();
+  omegaRamp.reset();
+}
+
+static bool isRobotVelZero(const RobotVelocity& vel) {
+  return fabsf(vel.vx) < 1e-4f && fabsf(vel.vy) < 1e-4f &&
+         fabsf(vel.omega) < 1e-4f;
 }
 
 static void resetP2PControllers() {
@@ -58,6 +90,7 @@ static void resetP2PControllers() {
 
 static void stopAllMotion() {
   inputState.motionEnabled = false;
+  resetRampedVel();
   squareMission.reset();
   resetP2PControllers();
   joyDrive.reset();
@@ -150,6 +183,7 @@ void setup() {
       math_utils::degToRad(cfg::JOY_BOOST_MAX_ANGULAR_VEL_DEG),
       cfg::JOY_TRIGGER_OFFSET);
   joyDrive.setStopSettleSec(cfg::JOY_STOP_SETTLE_SEC);
+  joyDrive.setHeadingHoldToleranceDeg(cfg::JOY_HEAD_TOLERANCE_DEG);
 
   KinematicCompensation kinComp;
   kinComp.scaleVx = cfg::KIN_SCALE_VX;
@@ -170,7 +204,6 @@ void setup() {
   canCfg.maxSafeRpm = cfg::MAX_SAFE_CAN_RPM;
   canCfg.gearRatio = cfg::GEAR_RATIO;
   canCfg.wheelRadiusM = cfg::WHEEL_RADIUS;
-  canCfg.accelMps2 = cfg::MOTOR_CAN_ACCEL_MPS2;
   for (uint8_t i = 0; i < 4; i++) {
     canCfg.wheelSign[i] = cfg::WHEEL_SIGN[i];
   }
@@ -221,6 +254,7 @@ void loop() {
   if (nowUs - lastControlUs >= cfg::CONTROL_PERIOD_US) {
     const float dt = static_cast<float>(nowUs - lastControlUs) * 1e-6f;
     lastControlUs = nowUs;
+    bool motionActive = true;
 
     if (driveMode == DriveMode::JOY) { // DriveMode::JOY
       if (squareP2PActive) {
@@ -238,12 +272,11 @@ void loop() {
           lastVel = p2pOut.vel;
           lastDistOut = p2pOut.distOut;
           lastHeadOut = p2pOut.headOut;
-          lastRpm = kinematics.inverseKinematics(lastVel);
         } else {
+          motionActive = false;
           lastVel = RobotVelocity{};
           lastDistOut = DistanceControlOutput{};
           lastHeadOut = HeadingControlOutput{};
-          lastRpm = WheelRPM{};
           resetP2PControllers();
         }
       } 
@@ -257,11 +290,11 @@ void loop() {
         const bool hlAlive = readHighLevelPose(nowMs, hlPose);
         const JoyAxesInput joyIn{joy._Lx, joy._Ly, joy._Ry, joy.L1,
                                  joy.R1,  joyAlive, joy.L2,  joy.R2};
+        const bool angularSettled = fabsf(rampedVel.omega) < 1e-3f;
         lastJoyOut = joyDrive.computeWithHeading(
             joyIn, hlPose.yawRad, hlAlive, headingCtrl, dt,
-            canMotor.isRampSettled(), joyFieldCentric);
+            angularSettled, joyFieldCentric);
         lastVel = lastJoyOut.vel;
-        lastRpm = kinematics.inverseKinematics(lastVel);
       }
       wasSquareP2P = squareP2PActive;
     } 
@@ -275,10 +308,10 @@ void loop() {
       updatePoseAndGoal(nowMs, pose, goal, goalYawRad, motionEnabled);
 
       if (!motionEnabled) {
+        motionActive = false;
         lastVel = RobotVelocity{};
         lastDistOut = DistanceControlOutput{};
         lastHeadOut = HeadingControlOutput{};
-        lastRpm = WheelRPM{};
         resetP2PControllers();
       } else {
         const P2PStepOutput stepOut =
@@ -287,22 +320,34 @@ void loop() {
         lastDistOut = stepOut.distOut;
         lastHeadOut = stepOut.headOut;
         lastVel = stepOut.vel;
-        lastRpm = kinematics.inverseKinematics(lastVel);
       }
     }
 
     const bool joyZeroStop = (driveMode == DriveMode::JOY) &&
-                             !squareP2PActive && isWheelRpmZero(lastRpm);
-    if (joyZeroStop) {
-      if (!wasJoyZero) {
-        canMotor.stopAll();
-        lastCanTxMs = nowMs;
+                             !squareP2PActive && isRobotVelZero(lastVel);
+    if (!motionActive || joyZeroStop) {
+      resetRampedVel();
+      lastRpm = WheelRPM{};
+      if (joyZeroStop) {
+        if (!wasJoyZero) {
+          canMotor.stopAll();
+          lastCanTxMs = nowMs;
+        } else {
+          canMotor.setWheelRpms(0.0f, 0.0f, 0.0f, 0.0f); 
+        }
+        wasJoyZero = true;
       } else {
-        canMotor.setWheelRpms(0.0f, 0.0f, 0.0f, 0.0f); 
+        wasJoyZero = false;
+        canMotor.setWheelRpms(0.0f, 0.0f, 0.0f, 0.0f);
       }
-      wasJoyZero = true;
     } else {
       wasJoyZero = false;
+      rampedVel.vx = vxRamp.step(lastVel.vx, cfg::ROBOT_LINEAR_ACCEL_MPS2, dt);
+      rampedVel.vy = vyRamp.step(lastVel.vy, cfg::ROBOT_LINEAR_ACCEL_MPS2, dt);
+      rampedVel.omega = omegaRamp.step(
+          lastVel.omega, math_utils::degToRad(cfg::ROBOT_ANGULAR_ACCEL_DEGPS2),
+          dt);
+      lastRpm = kinematics.inverseKinematics(rampedVel);
       canMotor.setWheelRpms(lastRpm.fl, lastRpm.fr, lastRpm.rl, lastRpm.rr); //command wheel RPMs to CAN driver
     }
   }
@@ -323,7 +368,7 @@ void loop() {
   snap.p2pStep = squareMission.activeStep();
   snap.p2pDone = squareMission.isFinished();
   snap.pose = inputState.pose;
-  snap.vel = lastVel;
+  snap.vel = rampedVel;
   snap.distOut = lastDistOut;
   snap.headOut = lastHeadOut;
   snap.joyOut = lastJoyOut;
