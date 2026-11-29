@@ -3,9 +3,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <SerialProxy.h>
 #include <joy.h>
 #include <motor_can_driver.h>
-#include <ros1_serial_rx.h>
+#include <packets.h>
 
 #include "config.h"
 #include "math_utils.h"
@@ -90,9 +91,7 @@ void handleCommandLine(char* line, Print& out, SerialContext& ctx) {
       printJoyDebug(out, *ctx.joy, millis());
     }
   } else if (strcasecmp(line, "ros") == 0) {
-    if (ctx.rosRx != nullptr) {
-      printRosSummary(out, *ctx.rosRx);
-    }
+    printRosSummary(out, ctx);
   } else if (strcasecmp(line, "hpid") == 0) {
     if (ctx.headingCtrl != nullptr) {
       printHeadingGains(out, *ctx.headingCtrl);
@@ -291,6 +290,19 @@ bool printPeriodicStatus(Print& out, uint32_t nowMs,
   }
 
   canMotor.printDebug(out, nowMs);
+  if (snap.hasTarget && snap.targetPK != nullptr) {
+    out.printf(
+        "[ROS] T(earth=(%.3f,%.3f,%.3f), sky=(%.3f,%.3f,%.3f), ball=(%.3f,%.3f,%.3f))\r\n",
+        serialUnscaleMilli(snap.targetPK->earth_pos_x),
+        serialUnscaleMilli(snap.targetPK->earth_pos_y),
+        serialUnscaleMilli(snap.targetPK->earth_pos_yaw),
+        serialUnscaleMilli(snap.targetPK->sky_pos_x),
+        serialUnscaleMilli(snap.targetPK->sky_pos_y),
+        serialUnscaleMilli(snap.targetPK->sky_pos_yaw),
+        serialUnscaleMilli(snap.targetPK->ball_pos_x),
+        serialUnscaleMilli(snap.targetPK->ball_pos_y),
+        serialUnscaleMilli(snap.targetPK->ball_pos_yaw));
+  }
   return true;
 }
 
@@ -315,12 +327,70 @@ void printJoyDebug(Print& out, const JOY& joy, uint32_t nowMs) {
   joy.debug();
 }
 
-void printRosSummary(Print& out, const Ros1SerialRx& rosRx) {
-  if (!rosRx.hasFrame()) {
-    out.println(F("[ROS1] No FRAME_HIGH_2_LOW received yet on Serial1"));
+namespace {
+void printScaledPoseLine(Print& out, const char* label, bool hasData,
+                         int16_t rawX, int16_t rawY, int16_t rawYaw,
+                         uint32_t rxCount) {
+  if (!hasData) {
+    out.printf("  %-8s : waiting...\r\n", label);
     return;
   }
-  rosRx.printSummary(out);
+  const float x = serialUnscaleMilli(rawX);
+  const float y = serialUnscaleMilli(rawY);
+  const float yawRad = serialUnscaleMilli(rawYaw);
+  out.printf("  %-8s : x=%.3f m, y=%.3f m, yaw=%.3f rad (%.1f deg) [rx=%lu]\r\n",
+             label, x, y, yawRad, math_utils::radToDeg(yawRad),
+             static_cast<unsigned long>(rxCount));
+}
+}  // namespace
+
+void printRosSummary(Print& out, const SerialContext& ctx) {
+  if (ctx.rosProxy == nullptr) {
+    out.println(F("[ROS1] SerialProxy not initialized"));
+    return;
+  }
+  const SerialProxy& proxy = *ctx.rosProxy;
+  const uint32_t nowMs = millis();
+  const bool odomOk = proxy.hasPacket(PACKET_ID_ODOM);
+  const uint32_t odomAgeMs =
+      odomOk ? (nowMs - proxy.lastRxMs(PACKET_ID_ODOM)) : 0;
+
+  out.println(F("========== ROS1 SerialProxy (Serial1) =========="));
+  out.printf("Link Stats : alive=%s, odom_age=%lu ms, csum_err=%lu, dropped=%lu B\r\n",
+             proxy.isPacketAlive(PACKET_ID_ODOM, nowMs, cfg::HL_TIMEOUT_MS)
+                 ? "OK"
+                 : "LOST",
+             static_cast<unsigned long>(odomAgeMs),
+             static_cast<unsigned long>(proxy.checksumErrors()),
+             static_cast<unsigned long>(proxy.droppedBytes()));
+
+  if (ctx.odomPK != nullptr) {
+    printScaledPoseLine(out, "Odom (O)", odomOk, ctx.odomPK->pos_x,
+                        ctx.odomPK->pos_y, ctx.odomPK->pos_yaw,
+                        proxy.packetCount(PACKET_ID_ODOM));
+  }
+  if (ctx.targetPK != nullptr) {
+    const bool hasTgt = proxy.hasPacket(PACKET_ID_TARGET);
+    const uint32_t tgtRx = proxy.packetCount(PACKET_ID_TARGET);
+    printScaledPoseLine(out, "T.Earth", hasTgt, ctx.targetPK->earth_pos_x,
+                        ctx.targetPK->earth_pos_y, ctx.targetPK->earth_pos_yaw,
+                        tgtRx);
+    printScaledPoseLine(out, "T.Sky", hasTgt, ctx.targetPK->sky_pos_x,
+                        ctx.targetPK->sky_pos_y, ctx.targetPK->sky_pos_yaw,
+                        tgtRx);
+    printScaledPoseLine(out, "T.Ball", hasTgt, ctx.targetPK->ball_pos_x,
+                        ctx.targetPK->ball_pos_y, ctx.targetPK->ball_pos_yaw,
+                        tgtRx);
+  }
+  if (ctx.feedbackPK != nullptr) {
+    out.printf(
+        "  TX Fdbk(F): vx=%.3f m/s, vy=%.3f m/s, vr=%.3f rad/s, suc=[%u,%u,%u] (100 Hz)\r\n",
+        serialUnscaleMilli(ctx.feedbackPK->Vx),
+        serialUnscaleMilli(ctx.feedbackPK->Vy),
+        serialUnscaleMilli(ctx.feedbackPK->Vr),
+        ctx.feedbackPK->suction1_earth, ctx.feedbackPK->suction2_earth,
+        ctx.feedbackPK->suction_sky);
+  }
 }
 
 }  // namespace debug_serial

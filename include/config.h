@@ -29,7 +29,7 @@ constexpr float KIN_SCALE_OMEGA    = 1.00f;  // Scale on omega (scrub radius com
 constexpr float KIN_COR_OFFSET_X_M = 0.00f;  // Center of rotation X offset (+front, m)
 constexpr float KIN_COR_OFFSET_Y_M = 0.00f;  // Center of rotation Y offset (+left, m)
 constexpr float KIN_ROT_LEAD_SEC   = 0.00f; // Rotational phase lead when moving + spinning (s)
-constexpr float KIN_WHEEL_SCALE[4] = {1.00f, 1.00f, 1.0f, 1.00f};  // [FL, FR, RL, RR] trim
+constexpr float KIN_WHEEL_SCALE[4] = {1.00f, 1.00f, 1.00f, 1.00f};  // [FL, FR, RL, RR] trim
 
 // ====================================================================
 // Motor CAN Bus & Robot-Frame Velocity Ramp (CAN1: TX=22, RX=23)
@@ -45,7 +45,7 @@ constexpr float    MAX_SAFE_CAN_RPM      = 8000.0f;
 constexpr float    RPM_TO_CMD_SCALE      = 1.0f;
 
 // Single-stage robot-frame slew rate before inverse kinematics (shared by JOY & P2P)
-constexpr float ROBOT_LINEAR_ACCEL_MPS2    = 3.50f;   // (Vx, Vy) accel limit (m/s^2)
+constexpr float ROBOT_LINEAR_ACCEL_MPS2    = 5.50f;   // (Vx, Vy) accel limit (m/s^2)
 constexpr float ROBOT_ANGULAR_ACCEL_DEGPS2 = 720.0f;  // omega accel limit (deg/s^2)
 
 // =======================================
@@ -88,8 +88,8 @@ constexpr int8_t   HL_YAW_SIGN    = 1;        // +1 = ROS1 CCW+, -1 = CW+
 // ===============
 // Distance Control
 constexpr float POS_TOLERANCE_M     = 0.05f;  // Stop threshold (m)
-constexpr float MAX_LINEAR_VEL      = 1.00f;  // Max Vr (m/s)
-constexpr float DIST_KP             = 1.55f;
+constexpr float MAX_LINEAR_VEL      = 1.20f;  // Max Vr (m/s)
+constexpr float DIST_KP             = 1.60f;
 constexpr float DIST_KI             = 0.00f;
 constexpr float DIST_KD             = 0.00f;
 constexpr float DIST_INTEGRAL_LIMIT = 0.30f;
@@ -102,9 +102,9 @@ constexpr float MAX_ANGULAR_VEL_DEG     = 180.0f;  // Max omega (deg/s)
 // constexpr float HEAD_KI                 = 0.75f;
 // constexpr float HEAD_KD                 = 2.00f;
 
-constexpr float HEAD_KP                 = 4.2f;   // (deg/s) per deg error
+constexpr float HEAD_KP                 = 3.2f;   // (deg/s) per deg error
 constexpr float HEAD_KI                 = 0.00f;
-constexpr float HEAD_KD                 = 1.90f;
+constexpr float HEAD_KD                 = 1.00f;
 constexpr float HEAD_INTEGRAL_LIMIT_DEG = 30.0f;   // deg*s
 
 // Near-Goal Cut-Off Timer

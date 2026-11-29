@@ -10,8 +10,11 @@
 #include "kinematics.h"
 
 class MotorCanDriver;
-class Ros1SerialRx;
+class SerialProxy;
 struct JOY;
+struct RobotOdomPacket;
+struct targetPacket;
+struct feedbackPacket;
 
 enum class DriveMode { JOY, DISTANCE };
 
@@ -36,13 +39,18 @@ struct TelemetrySnapshot {
   DistanceControlOutput distOut{};
   HeadingControlOutput headOut{};
   JoyDriveOutput joyOut{};
+  bool hasTarget = false;
+  const targetPacket* targetPK = nullptr;
 };
 
 struct SerialContext {
   P2PInputState* inputState = nullptr;
   DriveMode* driveMode = nullptr;
   const JOY* joy = nullptr;
-  const Ros1SerialRx* rosRx = nullptr;
+  const SerialProxy* rosProxy = nullptr;
+  const RobotOdomPacket* odomPK = nullptr;
+  const targetPacket* targetPK = nullptr;
+  const feedbackPacket* feedbackPK = nullptr;
   HeadingController* headingCtrl = nullptr;
   void (*setDriveMode)(DriveMode nextMode) = nullptr;
   void (*stopAll)() = nullptr;
@@ -85,7 +93,7 @@ bool printPeriodicStatus(Print& out, uint32_t nowMs,
 /// Print detailed joystick state (link, buttons, mapped axes).
 void printJoyDebug(Print& out, const JOY& joy, uint32_t nowMs);
 
-/// Print full decoded ROS1 FRAME_HIGH_2_LOW summary (or waiting notice).
-void printRosSummary(Print& out, const Ros1SerialRx& rosRx);
+/// Print decoded ROS1 SerialProxy packets summary (Odom, Target, TX Feedback).
+void printRosSummary(Print& out, const SerialContext& ctx);
 
 }  // namespace debug_serial

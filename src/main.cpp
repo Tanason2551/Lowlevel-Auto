@@ -1,8 +1,9 @@
 #include <Arduino.h>
 
+#include <SerialProxy.h>
 #include <joy.h>
 #include <motor_can_driver.h>
-#include <ros1_serial_rx.h>
+#include <packets.h>
 
 #include "config.h"
 #include "debug_serial.h"
@@ -38,7 +39,10 @@ static MecanumKinematics kinematics(cfg::WHEEL_RADIUS, cfg::HALF_LENGTH_X,
                                     cfg::HALF_WIDTH_Y, cfg::MAX_WHEEL_RPM);
 
 static MotorCanDriver canMotor;
-static Ros1SerialRx rosRx;
+static SerialProxy rosProxy(Serial1);
+static RobotOdomPacket odomPK{};
+static targetPacket targetPK{};
+static feedbackPacket feedbackPK{};
 
 static DriveMode driveMode = DriveMode::JOY;
 static P2PInputState inputState;
@@ -78,9 +82,8 @@ static void resetRampedVel() {
   omegaRamp.reset();
 }
 
-static bool isRobotVelZero(const RobotVelocity& vel) {
-  return fabsf(vel.vx) < 1e-4f && fabsf(vel.vy) < 1e-4f &&
-         fabsf(vel.omega) < 1e-4f;
+static bool isLinearVelZero(const RobotVelocity& vel) {
+  return fabsf(vel.vx) < 1e-4f && fabsf(vel.vy) < 1e-4f;
 }
 
 static void resetP2PControllers() {
@@ -107,23 +110,23 @@ static void setDriveMode(DriveMode nextMode) {
 }
 
 static bool readHighLevelPose(uint32_t nowMs, Pose2D& poseOut) {
-  if (!rosRx.isLinkAlive(nowMs, cfg::HL_TIMEOUT_MS)) {
+  if (!rosProxy.isPacketAlive(PACKET_ID_ODOM, nowMs, cfg::HL_TIMEOUT_MS)) {
     return false;
   }
-  float xM = 0.0f;
-  float yM = 0.0f;
-  float yawRad = 0.0f;
-  rosRx.robotPose(xM, yM, yawRad);
-  poseOut.x = xM;
-  poseOut.y = yM;
-  poseOut.yawRad =
-      math_utils::wrapAngle(yawRad * static_cast<float>(cfg::HL_YAW_SIGN));
+  poseOut.x = serialUnscaleMilli(odomPK.pos_x);
+  poseOut.y = serialUnscaleMilli(odomPK.pos_y);
+  poseOut.yawRad = math_utils::wrapAngle(
+      serialUnscaleMilli(odomPK.pos_yaw) * static_cast<float>(cfg::HL_YAW_SIGN));
   return true;
 }
 
 static void initPoseAndGoalSource() {
   inputState = P2PInputState{};
-  rosRx.begin(Serial1, cfg::HL_SERIAL_BAUD);
+  rosProxy.attachPacket(PACKET_ID_ODOM, reinterpret_cast<uint8_t*>(&odomPK),
+                        sizeof(odomPK));
+  rosProxy.attachPacket(PACKET_ID_TARGET, reinterpret_cast<uint8_t*>(&targetPK),
+                        sizeof(targetPK));
+  rosProxy.begin(Serial1, cfg::HL_SERIAL_BAUD);
 }
 
 static void updatePoseAndGoal(uint32_t nowMs, Pose2D& poseOut, Goal2D& goalOut,
@@ -219,7 +222,10 @@ void setup() {
   serialCtx.inputState = &inputState;
   serialCtx.driveMode = &driveMode;
   serialCtx.joy = &joy;
-  serialCtx.rosRx = &rosRx;
+  serialCtx.rosProxy = &rosProxy;
+  serialCtx.odomPK = &odomPK;
+  serialCtx.targetPK = &targetPK;
+  serialCtx.feedbackPK = &feedbackPK;
   serialCtx.headingCtrl = &headingCtrl;
   serialCtx.setDriveMode = setDriveMode;
   serialCtx.stopAll = stopAllMotion;
@@ -230,7 +236,7 @@ void setup() {
 
 void loop() {
   canMotor.update();
-  rosRx.update();
+  rosProxy.update();
   debug_serial::pollCommands(Serial, Serial, serialCtx);
 
   static uint32_t lastControlUs = micros();
@@ -323,8 +329,9 @@ void loop() {
       }
     }
 
-    const bool joyZeroStop = (driveMode == DriveMode::JOY) &&
-                             !squareP2PActive && isRobotVelZero(lastVel);
+    const bool joyManual = (driveMode == DriveMode::JOY) && !squareP2PActive;
+    const bool joyLinearZero = joyManual && isLinearVelZero(lastVel);
+    const bool joyZeroStop = joyLinearZero && fabsf(lastVel.omega) < 1e-4f;
     if (!motionActive || joyZeroStop) {
       resetRampedVel();
       lastRpm = WheelRPM{};
@@ -342,14 +349,28 @@ void loop() {
       }
     } else {
       wasJoyZero = false;
-      rampedVel.vx = vxRamp.step(lastVel.vx, cfg::ROBOT_LINEAR_ACCEL_MPS2, dt);
-      rampedVel.vy = vyRamp.step(lastVel.vy, cfg::ROBOT_LINEAR_ACCEL_MPS2, dt);
+      if (joyLinearZero) {
+        rampedVel.vx = 0.0f;
+        rampedVel.vy = 0.0f;
+        vxRamp.reset();
+        vyRamp.reset();
+      } else {
+        rampedVel.vx = vxRamp.step(lastVel.vx, cfg::ROBOT_LINEAR_ACCEL_MPS2, dt);
+        rampedVel.vy = vyRamp.step(lastVel.vy, cfg::ROBOT_LINEAR_ACCEL_MPS2, dt);
+      }
       rampedVel.omega = omegaRamp.step(
           lastVel.omega, math_utils::degToRad(cfg::ROBOT_ANGULAR_ACCEL_DEGPS2),
           dt);
       lastRpm = kinematics.inverseKinematics(rampedVel);
       canMotor.setWheelRpms(lastRpm.fl, lastRpm.fr, lastRpm.rl, lastRpm.rr); //command wheel RPMs to CAN driver
     }
+
+    // Transmit 100 Hz robot-frame feedback ('F': m/s, m/s, rad/s * 1000) to ROS1
+    feedbackPK.id = PACKET_ID_FEEDBACK;
+    feedbackPK.Vx = serialScaleToInt16(rampedVel.vx);
+    feedbackPK.Vy = serialScaleToInt16(rampedVel.vy);
+    feedbackPK.Vr = serialScaleToInt16(rampedVel.omega);
+    rosProxy.sendFast(feedbackPK);
   }
 
   //send CAN motor commands at a fixed interval, even if the control loop is running faster
@@ -361,7 +382,7 @@ void loop() {
   TelemetrySnapshot snap;
   snap.driveMode = driveMode;
   snap.joyLinkAlive = joyAlive;
-  snap.hlLinkAlive = rosRx.isLinkAlive(nowMs, cfg::HL_TIMEOUT_MS);
+  snap.hlLinkAlive = rosProxy.isPacketAlive(PACKET_ID_ODOM, nowMs, cfg::HL_TIMEOUT_MS);
   snap.motionEnabled = inputState.motionEnabled;
   snap.squareP2PActive = squareP2PActive;
   snap.joyFieldCentric = joyFieldCentric;
@@ -372,6 +393,8 @@ void loop() {
   snap.distOut = lastDistOut;
   snap.headOut = lastHeadOut;
   snap.joyOut = lastJoyOut;
+  snap.hasTarget = rosProxy.hasPacket(PACKET_ID_TARGET);
+  snap.targetPK = &targetPK;
 
   if (debug_serial::printPeriodicStatus(Serial, nowMs, snap, canMotor)) {
     digitalWrite(LED_BUILTIN, !digitalRead(LED_BUILTIN));
